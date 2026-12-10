@@ -35,6 +35,41 @@ cur.execute(
     "CREATE UNIQUE INDEX IF NOT EXISTS symbol_date_idx ON quotes (symbol, date)")
 con.commit()
 
+
+DATE_FORMATS = [
+    f"%{d1}{sep}%{d2}{sep}%{y}"
+    for sep in ("/", "-", ".", " ")
+    for d1, d2 in (("m", "d"), ("d", "m"))
+    for y in ("Y", "y")
+] + [
+    f"%d{sep}%{m}{sep}%{y}"
+    for sep in ("/", "-", " ")
+    for m in ("b", "B")
+    for y in ("Y", "y")
+] + ["%Y-%m-%d", "%Y/%m/%d", "%b %d, %Y", "%B %d, %Y", "%d %b, %Y"]
+
+
+def parse_latest_date(raw, max_future_days=2):
+    """Parse the date of a *latest* price whose format keeps changing.
+
+    Tries every known format (US/non-US order, 2/4 digit year, month names,
+    ISO) and, since the price is the most recent one, picks the candidate
+    closest to today. Candidates in the future are rejected. Raises with the
+    raw string if nothing parses so that the failure is easy to diagnose.
+    """
+    raw = str(raw).strip()
+    today = datetime.today()
+    candidates = set()
+    for fmt in DATE_FORMATS:
+        try:
+            candidates.add(datetime.strptime(raw, fmt))
+        except ValueError:
+            pass
+    candidates = [c for c in candidates
+                  if (c - today).days <= max_future_days]
+    assert candidates, f"Could not parse date {raw!r} in any known format."
+    return min(candidates, key=lambda c: abs((c - today).days))
+
 # FND40819.NZ Foundation Series Total World Fund
 res = session.get(
     "https://www.fundrock.com/fundrock-new-zealand/frnz-documents-and-reporting/",
@@ -44,31 +79,7 @@ for fund in table.iterrows():
     if fund[1][0] != "Foundation Series Total World Fund":
         continue
     price = fund[1][2]
-    # Date formatting is inconsistent, so parse in multiple formats and pick
-    # whichever is closest to today.
-    raw_date = fund[1][1].replace('-', '/')
-    us_date = non_us_date = None
-    for fmt in ('%m/%d/%Y', '%m/%d/%y'):
-        try:
-            us_date = datetime.strptime(raw_date, fmt)
-            break
-        except ValueError:
-            pass
-    for fmt in ('%d/%m/%Y', '%d/%m/%y'):
-        try:
-            non_us_date = datetime.strptime(raw_date, fmt)
-            break
-        except ValueError:
-            pass
-    today = datetime.today()
-    if us_date and non_us_date:
-        date = us_date if abs(
-            (us_date -
-             today).days) < abs(
-            (non_us_date -
-             today).days) else non_us_date
-    else:
-        date = (us_date if us_date else non_us_date)
+    date = parse_latest_date(fund[1][1])
     assert date and price, "Could not determine date and/or price."
     con.execute("REPLACE INTO quotes VALUES('FND40819.NZ', ?, ?)",
                 [date.strftime('%Y-%m-%d'), price])
