@@ -41,5 +41,9 @@ hostPkgs.mkShell {
     export PYTHONPATH="$PIP_PREFIX/${pkgs.python3.sitePackages}:$PYTHONPATH"
     export PATH="$PIP_PREFIX/bin:$PATH"
     unset SOURCE_DATE_EPOCH
+
+    # Host LD_LIBRARY_PATH (e.g. newer alsa-lib) breaks the pinned Cypress binary
+    # with GLIBC version errors, since it was built against an older glibc.
+    unset LD_LIBRARY_PATH
   '';
 }
