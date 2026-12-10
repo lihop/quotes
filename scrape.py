@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: CC0-1.0
 
+import re
 import requests
 import json
 import csv
@@ -36,31 +37,61 @@ cur.execute(
 con.commit()
 
 
-DATE_FORMATS = [
-    f"%{d1}{sep}%{d2}{sep}%{y}"
-    for sep in ("/", "-", ".", " ")
-    for d1, d2 in (("m", "d"), ("d", "m"))
-    for y in ("Y", "y")
-] + [
-    f"%d{sep}%{m}{sep}%{y}"
-    for sep in ("/", "-", " ")
-    for m in ("b", "B")
-    for y in ("Y", "y")
-] + ["%Y-%m-%d", "%Y/%m/%d", "%b %d, %Y", "%B %d, %Y", "%d %b, %Y"]
+def _numeric_parts(raw):
+    parts = re.split(r"[/\-. ]", str(raw).strip())
+    return [int(p) for p in parts[:2]] if all(p.isdigit() for p in parts[:2]) else None
 
 
-def parse_latest_date(raw, max_future_days=2):
+def infer_day_first(column):
+    """Work out NZ (day first) vs US (month first) order from a whole column.
+
+    Any value whose first part is > 12 must be day first, and any whose second
+    part is > 12 must be month first. Returns None if the column is ambiguous
+    or inconsistent.
+    """
+    day_first = month_first = False
+    for raw in column:
+        parts = _numeric_parts(raw)
+        if not parts:
+            continue
+        day_first |= parts[0] > 12
+        month_first |= parts[1] > 12
+    if day_first == month_first:
+        return None
+    return day_first
+
+
+def date_formats(day_first=None):
+    orders = {True: ("dm",), False: ("md",), None: ("md", "dm")}[day_first]
+    formats = [
+        f"%{o[0]}{sep}%{o[1]}{sep}%{y}"
+        for sep in ("/", "-", ".", " ")
+        for o in orders
+        for y in ("Y", "y")
+    ]
+    # Formats with a month name or a leading year are unambiguous.
+    formats += [
+        f"%d{sep}%{m}{sep}%{y}"
+        for sep in ("/", "-", " ")
+        for m in ("b", "B")
+        for y in ("Y", "y")
+    ]
+    return formats + ["%Y-%m-%d", "%Y/%m/%d", "%b %d, %Y", "%B %d, %Y",
+                      "%d %b, %Y"]
+
+
+def parse_latest_date(raw, column=(), max_future_days=2):
     """Parse the date of a *latest* price whose format keeps changing.
 
-    Tries every known format (US/non-US order, 2/4 digit year, month names,
-    ISO) and, since the price is the most recent one, picks the candidate
-    closest to today. Candidates in the future are rejected. Raises with the
-    raw string if nothing parses so that the failure is easy to diagnose.
+    NZ vs US order is inferred from the whole column of dates when possible.
+    If the column does not settle it, every order is tried and the candidate
+    closest to today wins. Future dates are rejected, and the raw value is
+    included in the error so failures are easy to diagnose.
     """
     raw = str(raw).strip()
     today = datetime.today()
     candidates = set()
-    for fmt in DATE_FORMATS:
+    for fmt in date_formats(infer_day_first(column)):
         try:
             candidates.add(datetime.strptime(raw, fmt))
         except ValueError:
@@ -69,6 +100,7 @@ def parse_latest_date(raw, max_future_days=2):
                   if (c - today).days <= max_future_days]
     assert candidates, f"Could not parse date {raw!r} in any known format."
     return min(candidates, key=lambda c: abs((c - today).days))
+
 
 # FND40819.NZ Foundation Series Total World Fund
 res = session.get(
@@ -79,7 +111,7 @@ for fund in table.iterrows():
     if fund[1][0] != "Foundation Series Total World Fund":
         continue
     price = fund[1][2]
-    date = parse_latest_date(fund[1][1])
+    date = parse_latest_date(fund[1][1], column=table[1])
     assert date and price, "Could not determine date and/or price."
     con.execute("REPLACE INTO quotes VALUES('FND40819.NZ', ?, ?)",
                 [date.strftime('%Y-%m-%d'), price])
@@ -200,7 +232,7 @@ for row in data:
     assert date and price, "Could not determine date and/or price."
     con.execute("REPLACE INTO quotes VALUES('FND43092.NZ', ?, ?)",
                 [date, price])
-    con.commit()
+con.commit()
 
 # FND9381.NZ NZ Bond Fund
 res = session.get(
@@ -214,6 +246,6 @@ for row in data:
     assert date and price, "Could not determine date and/or price."
     con.execute("REPLACE INTO quotes VALUES('FND9381.NZ', ?, ?)",
                 [date, price])
-    con.commit()
+con.commit()
 
 con.close()
