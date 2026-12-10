@@ -47,14 +47,19 @@ for fund in table.iterrows():
     # Date formatting is inconsistent, so parse in multiple formats and pick
     # whichever is closest to today.
     raw_date = fund[1][1].replace('-', '/')
-    try:
-        us_date = datetime.strptime(raw_date, '%m/%d/%Y')
-    except ValueError:
-        us_date = None
-    try:
-        non_us_date = datetime.strptime(raw_date, '%d/%m/%Y')
-    except ValueError:
-        non_us_date = None
+    us_date = non_us_date = None
+    for fmt in ('%m/%d/%Y', '%m/%d/%y'):
+        try:
+            us_date = datetime.strptime(raw_date, fmt)
+            break
+        except ValueError:
+            pass
+    for fmt in ('%d/%m/%Y', '%d/%m/%y'):
+        try:
+            non_us_date = datetime.strptime(raw_date, fmt)
+            break
+        except ValueError:
+            pass
     today = datetime.today()
     if us_date and non_us_date:
         date = us_date if abs(
@@ -172,7 +177,7 @@ for item in data['DataList']:
 
 # FND43092.NZ Hedeged Global Bond Fund
 res = session.get(
-    "https://simplicity.kiwi/api/download_prices?fund_name=INVHedged%20Global%20Bond",
+    "https://d1g0vrcwq8cgqg.cloudfront.net/unit-prices/invhedgedglobalbond.csv",
     headers=HEADERS)
 data = csv.reader(res.text.splitlines())
 header = next(data)
@@ -186,7 +191,7 @@ for row in deque(data, 7):
 
 # FND9381.NZ NZ Bond Fund
 res = session.get(
-    "https://simplicity.kiwi/api/download_prices?fund_name=INVNZ%20Bond",
+    "https://d1g0vrcwq8cgqg.cloudfront.net/unit-prices/nzbond.csv",
     headers=HEADERS)
 data = csv.reader(res.text.splitlines())
 header = next(data)
