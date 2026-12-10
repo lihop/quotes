@@ -78,11 +78,13 @@ for fund in table.iterrows():
 res = session.get("https://www.harbourasset.co.nz/our-funds/index-shares/",
                   headers=HEADERS, timeout=120)
 table = pd.read_html(StringIO(res.text))[2]
-date = table["Date"][0]
-price = table["Unit Price NZD"][0]
-assert date and price, "Could not determine date and/or price."
-con.execute("REPLACE INTO quotes VALUES('FND1423.NZ', ?, ?)", [date, price])
-con.commit()
+for _, row in table.iterrows():
+    date, price = row["Date"], row["Unit Price NZD"]
+    if not str(date)[:2] == '20':  # skip footnote row
+        continue
+    assert date and price, "Could not determine date and/or price."
+    con.execute("REPLACE INTO quotes VALUES('FND1423.NZ', ?, ?)", [date, price])
+    con.commit()
 
 # FUEMAV30.VN MAFM VN30 ETF
 # FUEVN100.VN VinaCapital VN100 ETF
@@ -139,7 +141,7 @@ data = {
             "UPHistStartDate": (
                 datetime.now() -
                 timedelta(
-                    days=7)).strftime("%d/%m/%Y"),
+                    days=45)).strftime("%d/%m/%Y"),
             "FullHistory": True,
             "ClientCode": "NZUSS",
             "DatabaseCode": "UNINZ"}}}
@@ -181,7 +183,7 @@ res = session.get(
     headers=HEADERS)
 data = csv.reader(res.text.splitlines())
 header = next(data)
-for row in deque(data, 7):
+for row in data:
     date = datetime.strptime(row[0], '%d-%m-%Y').strftime('%Y-%m-%d')
     price = row[1]
     assert date and price, "Could not determine date and/or price."
@@ -195,7 +197,7 @@ res = session.get(
     headers=HEADERS)
 data = csv.reader(res.text.splitlines())
 header = next(data)
-for row in deque(data, 7):
+for row in data:
     date = datetime.strptime(row[0], '%d-%m-%Y').strftime('%Y-%m-%d')
     price = row[1]
     assert date and price, "Could not determine date and/or price."
